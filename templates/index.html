@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Quote Generator &amp; History Archive</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="page-shell">
+    <header class="site-header">
+      <div class="brand-block">
+        <p class="eyebrow">External API Integration &amp; SQLite Persistence</p>
+        <h1>Quote Generator &amp; History</h1>
+        <p class="subtitle">
+          Fetch random quotes from external REST APIs, inspect their normalized metadata,
+          and preserve every discovery in a local SQLite database.
+        </p>
+      </div>
+
+      <dl class="stats-grid" aria-label="Archive statistics">
+        <div class="stat-card">
+          <dt>Total Saved</dt>
+          <dd>{{ stats.total_quotes }}</dd>
+        </div>
+        <div class="stat-card">
+          <dt>Favorites</dt>
+          <dd>{{ stats.favorite_quotes }}</dd>
+        </div>
+        <div class="stat-card">
+          <dt>Authors</dt>
+          <dd>{{ stats.unique_authors }}</dd>
+        </div>
+      </dl>
+    </header>
+
+    {% if error %}
+    <div class="banner banner-error" role="alert">
+      <strong>API Error:</strong> {{ error }}
+    </div>
+    {% elif notice %}
+    <div class="banner banner-success" role="status">
+      {{ notice }}
+    </div>
+    {% endif %}
+
+    <section class="generator-panel" aria-label="Quote generator controls">
+      <form class="generator-form" action="/generate" method="post">
+        <input type="hidden" name="q" value="{{ query }}">
+        <input type="hidden" name="favorites" value="{{ '1' if favorites_only else '' }}">
+
+        <div class="field-group">
+          <label for="source-select">External API Source</label>
+          <select id="source-select" name="source">
+            <option value="auto" {% if selected_source == 'auto' %}selected{% endif %}>
+              Auto (DummyJSON with ZenQuotes fallback)
+            </option>
+            {% for provider in providers %}
+            <option value="{{ provider.key }}" {% if selected_source == provider.key %}selected{% endif %}>
+              {{ provider.label }}
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <button class="btn btn-primary" type="submit">
+          Fetch Random Quote
+        </button>
+      </form>
+    </section>
+
+    <main class="content-layout">
+      <section class="spotlight-section" aria-label="Current quote">
+        <div class="section-heading">
+          <h2>Current Spotlight</h2>
+          {% if featured_quote %}
+          <span class="pill pill-accent">Record #{{ featured_quote.id }}</span>
+          {% endif %}
+        </div>
+
+        {% if featured_quote %}
+        <article class="spotlight-card">
+          <div class="quote-mark" aria-hidden="true">&ldquo;</div>
+          <blockquote class="spotlight-quote">
+            {{ featured_quote.text }}
+          </blockquote>
+
+          <div class="spotlight-footer">
+            <div class="attribution">
+              <p class="author-name">&mdash; {{ featured_quote.author }}</p>
+              <div class="meta-row">
+                <span class="pill">{{ featured_quote.source_api }}</span>
+                {% if featured_quote.external_id %}
+                <span class="pill pill-muted">API ID: {{ featured_quote.external_id }}</span>
+                {% endif %}
+                <time class="timestamp">{{ featured_quote.created_at }}</time>
+              </div>
+            </div>
+
+            <div class="card-actions">
+              <form action="/history/{{ featured_quote.id }}/favorite" method="post">
+                <input type="hidden" name="source" value="{{ selected_source }}">
+                <input type="hidden" name="q" value="{{ query }}">
+                <input type="hidden" name="favorites" value="{{ '1' if favorites_only else '' }}">
+                <input type="hidden" name="quote_id" value="{{ featured_quote.id }}">
+                <button
+                  class="btn {{ 'btn-favorite-active' if featured_quote.is_favorite else 'btn-secondary' }}"
+                  type="submit"
+                >
+                  {{ '★ Favorited' if featured_quote.is_favorite else '☆ Favorite' }}
+                </button>
+              </form>
+            </div>
+          </div>
+        </article>
+        {% else %}
+        <div class="empty-card">
+          <h3>No quotes saved yet</h3>
+          <p>
+            Click <strong>Fetch Random Quote</strong> above to request a quote from the
+            external API and store it in your SQLite database.
+          </p>
+        </div>
+        {% endif %}
+      </section>
+
+      <section class="history-section" aria-label="Saved quote history">
+        <div class="section-heading">
+          <h2>Quote History</h2>
+          {% if stats.total_quotes > 0 %}
+          <form action="/history/clear" method="post">
+            <input type="hidden" name="source" value="{{ selected_source }}">
+            <button class="btn btn-danger-ghost" type="submit">Clear History</button>
+          </form>
+          {% endif %}
+        </div>
+
+        <div class="history-toolbar">
+          <form class="search-form" action="/" method="get">
+            <input type="hidden" name="source" value="{{ selected_source }}">
+            {% if favorites_only %}
+            <input type="hidden" name="favorites" value="1">
+            {% endif %}
+            <label class="sr-only" for="history-search">Search history</label>
+            <input
+              id="history-search"
+              type="search"
+              name="q"
+              value="{{ query }}"
+              placeholder="Search quote text, author, or API..."
+            >
+            <button class="btn btn-secondary" type="submit">Search</button>
+            {% if query %}
+            <a
+              class="btn btn-link"
+              href="/?source={{ selected_source }}{% if favorites_only %}&favorites=1{% endif %}"
+            >
+              Reset
+            </a>
+            {% endif %}
+          </form>
+
+          <nav class="filter-tabs" aria-label="Filter saved quotes">
+            <a
+              class="tab-link {{ 'tab-active' if not favorites_only else '' }}"
+              href="/?source={{ selected_source }}{% if query %}&q={{ query | urlencode }}{% endif %}"
+            >
+              All ({{ stats.total_quotes }})
+            </a>
+            <a
+              class="tab-link {{ 'tab-active' if favorites_only else '' }}"
+              href="/?source={{ selected_source }}&favorites=1{% if query %}&q={{ query | urlencode }}{% endif %}"
+            >
+              Favorites ({{ stats.favorite_quotes }})
+            </a>
+          </nav>
+        </div>
+
+        {% if history %}
+        <ol class="history-list">
+          {% for item in history %}
+          <li class="history-item {{ 'history-item-active' if featured_quote and item.id == featured_quote.id else '' }}">
+            <div class="history-item-body">
+              <p class="history-quote">&ldquo;{{ item.text }}&rdquo;</p>
+              <div class="history-meta">
+                <span class="history-author">&mdash; {{ item.author }}</span>
+                <span class="pill">{{ item.source_api }}</span>
+                <time class="timestamp">{{ item.created_at }}</time>
+              </div>
+            </div>
+
+            <div class="history-actions">
+              <a
+                class="btn btn-small btn-secondary"
+                href="/?quote_id={{ item.id }}&source={{ selected_source }}{% if query %}&q={{ query | urlencode }}{% endif %}{% if favorites_only %}&favorites=1{% endif %}"
+              >
+                Spotlight
+              </a>
+
+              <form action="/history/{{ item.id }}/favorite" method="post">
+                <input type="hidden" name="source" value="{{ selected_source }}">
+                <input type="hidden" name="q" value="{{ query }}">
+                <input type="hidden" name="favorites" value="{{ '1' if favorites_only else '' }}">
+                <input type="hidden" name="quote_id" value="{{ featured_quote.id if featured_quote else '' }}">
+                <button
+                  class="btn btn-small {{ 'btn-favorite-active' if item.is_favorite else 'btn-secondary' }}"
+                  type="submit"
+                  aria-label="{{ 'Remove from favorites' if item.is_favorite else 'Add to favorites' }}"
+                >
+                  {{ '★' if item.is_favorite else '☆' }}
+                </button>
+              </form>
+
+              <form action="/history/{{ item.id }}/delete" method="post">
+                <input type="hidden" name="source" value="{{ selected_source }}">
+                <input type="hidden" name="q" value="{{ query }}">
+                <input type="hidden" name="favorites" value="{{ '1' if favorites_only else '' }}">
+                <input type="hidden" name="quote_id" value="{{ featured_quote.id if featured_quote else '' }}">
+                <button class="btn btn-small btn-danger-ghost" type="submit">
+                  Delete
+                </button>
+              </form>
+            </div>
+          </li>
+          {% endfor %}
+        </ol>
+        {% else %}
+        <div class="empty-card empty-card-compact">
+          {% if query or favorites_only %}
+          <h3>No matching quotes</h3>
+          <p>Try clearing your search term or switching back to all saved quotes.</p>
+          {% else %}
+          <h3>History is empty</h3>
+          <p>Every quote you fetch from the external API will appear here automatically.</p>
+          {% endif %}
+        </div>
+        {% endif %}
+      </section>
+    </main>
+  </div>
+</body>
+</html>
